@@ -1,0 +1,154 @@
+# EXAMPLE master profile (fictional person). Copy to master_profile.yaml and replace
+# with your own data. More detail = better resumes. Never put anything here that is
+# not true: the app is only allowed to use facts from this file.
+
+contact:            # NEVER sent to the AI. Used only when rendering the PDF.
+  name: Alex Example
+  email: alex.example@email.com
+  phone: "+49 151 23456789"
+  location: Berlin, Germany
+  website: https://alexexample.dev
+  linkedin: alex-example
+  github: alexexample
+
+style:
+  spelling: en-US
+  voice_samples:    # your own best bullets; the AI copies this tone
+    - "Cut checkout errors by 31% by rewriting the payment retry logic in Go"
+    - "Built the internal deploy tool used by 40 engineers every day"
+    - "Mentored 3 junior developers; two were promoted within a year"
+  banned_phrases:
+    - spearheaded
+    - leveraged
+    - results-driven
+    - passionate
+    - synergy
+    - dynamic
+    - cutting-edge
+    - responsible for
+
+summary_facts:
+  - id: sum-years
+    text: "6 years as a backend engineer, mostly Python and Go"
+  - id: sum-domain
+    text: "Worked in payments and B2B SaaS"
+  - id: sum-lead
+    text: "Led a team of 4 engineers for 1.5 years"
+
+experience:
+  - id: acme
+    company: Acme Pay GmbH
+    position: Senior Backend Engineer
+    location: Berlin
+    start_date: 2022-03
+    end_date: present
+    context: "Payments start-up, 180 employees, payments team of 6, AWS"
+    bullets:
+      - id: acme-retry
+        text: "Rewrote the payment retry service in Go, cutting failed charges by 18%"
+        facts: ["Go", "PostgreSQL", "Kafka", "failed charges -18%", "about EUR 40k/month recovered"]
+        tags: [payments, reliability, go, backend]
+        priority: 1
+      - id: acme-latency
+        text: "Reduced p95 API latency from 480 ms to 120 ms by adding Redis caching and fixing N+1 queries"
+        facts: ["Redis", "PostgreSQL", "Python", "FastAPI", "p95 480 ms -> 120 ms"]
+        tags: [performance, python, caching, api]
+        priority: 1
+      - id: acme-lead
+        text: "Led a team of 4 engineers for 18 months: planning, code reviews, hiring interviews"
+        facts: ["team of 4", "18 months", "ran 25+ hiring interviews"]
+        tags: [leadership, mentoring, hiring]
+        priority: 2
+      - id: acme-oncall
+        text: "Set up on-call runbooks and alerts that cut incident resolution time roughly in half"
+        facts: ["Grafana", "PagerDuty", "mean time to resolve ~2h -> ~1h"]
+        tags: [sre, observability, incident-management]
+        priority: 2
+      - id: acme-pci
+        text: "Prepared the payments service for a PCI DSS audit, passed with no major findings"
+        facts: ["PCI DSS", "security", "audit passed, 0 major findings"]
+        tags: [security, compliance, payments]
+        priority: 3
+
+  - id: datacorp
+    company: DataCorp AG
+    position: Backend Engineer
+    location: Munich
+    start_date: 2019-06
+    end_date: 2022-02
+    context: "B2B analytics SaaS, 600 employees, platform team"
+    bullets:
+      - id: dc-etl
+        text: "Built a Python ETL pipeline that loads 50M events per day into the data warehouse"
+        facts: ["Python", "Airflow", "BigQuery", "50M events/day"]
+        tags: [data, etl, python, airflow]
+        priority: 1
+      - id: dc-api
+        text: "Designed the public REST API used by 300+ customer integrations"
+        facts: ["REST", "OpenAPI", "Django", "300+ customer integrations"]
+        tags: [api, python, django, design]
+        priority: 1
+      - id: dc-k8s
+        text: "Moved 12 services from VMs to Kubernetes, cutting hosting costs by 25%"
+        facts: ["Kubernetes", "Docker", "Terraform", "12 services", "hosting cost -25%"]
+        tags: [devops, kubernetes, cloud, cost]
+        priority: 2
+
+  - id: webshop
+    company: Small Webshop UG
+    position: Junior Developer
+    location: Munich
+    start_date: 2018-01
+    end_date: 2019-05
+    context: "E-commerce shop, team of 3 developers"
+    bullets:
+      - id: ws-shop
+        text: "Built the product search and checkout pages for an online shop with 20k monthly users"
+        facts: ["PHP", "MySQL", "JavaScript", "20k monthly users"]
+        tags: [ecommerce, web, php]
+        priority: 2
+
+projects:
+  - id: proj-budget
+    name: Open-source budgeting CLI
+    start_date: 2023-01
+    end_date: present
+    context: "Side project on GitHub"
+    bullets:
+      - id: proj-budget-1
+        text: "Wrote a Python CLI for personal budgeting with 1.2k GitHub stars"
+        facts: ["Python", "SQLite", "1.2k GitHub stars", "15 contributors"]
+        tags: [python, open-source, cli]
+        priority: 2
+
+education:
+  - id: edu-tum
+    institution: Technical University of Munich
+    degree: BSc
+    area: Computer Science
+    start_date: 2014-10
+    end_date: 2018-03
+    location: Munich
+    highlights:
+      - "Thesis: caching strategies for distributed databases"
+
+skills:
+  - {id: sk-python, name: Python, category: Languages, level: expert, years: 6, evidence: [acme-latency, dc-etl, dc-api, proj-budget-1]}
+  - {id: sk-go, name: Go, category: Languages, level: advanced, years: 3, evidence: [acme-retry]}
+  - {id: sk-sql, name: SQL / PostgreSQL, category: Data, level: advanced, years: 6, evidence: [acme-retry, acme-latency]}
+  - {id: sk-kafka, name: Kafka, category: Data, level: intermediate, years: 2, evidence: [acme-retry]}
+  - {id: sk-airflow, name: Airflow, category: Data, level: intermediate, years: 2, evidence: [dc-etl]}
+  - {id: sk-redis, name: Redis, category: Data, level: intermediate, years: 2, evidence: [acme-latency]}
+  - {id: sk-fastapi, name: FastAPI, category: Frameworks, level: advanced, years: 3, evidence: [acme-latency]}
+  - {id: sk-django, name: Django, category: Frameworks, level: advanced, years: 3, evidence: [dc-api]}
+  - {id: sk-k8s, name: Kubernetes, category: Cloud & DevOps, level: intermediate, years: 3, evidence: [dc-k8s]}
+  - {id: sk-terraform, name: Terraform, category: Cloud & DevOps, level: intermediate, years: 2, evidence: [dc-k8s]}
+  - {id: sk-aws, name: AWS, category: Cloud & DevOps, level: intermediate, years: 3, evidence: []}
+  - {id: sk-grafana, name: Grafana, category: Cloud & DevOps, level: intermediate, years: 2, evidence: [acme-oncall]}
+
+certifications:
+  - {id: cert-aws, name: AWS Certified Developer – Associate, date: 2023-05}
+
+languages:
+  - {id: lang-en, name: English, level: fluent}
+  - {id: lang-de, name: German, level: native}

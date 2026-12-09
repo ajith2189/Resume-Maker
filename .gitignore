@@ -1,0 +1,18 @@
+# secrets
+.env
+
+# your private data
+data/master_profile.yaml
+data/old_resume.*
+runs/
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# rendercv output
+rendercv_output/
+*.pdf
+!docs/**/*.pdf

@@ -1,0 +1,28 @@
+Senior Python Backend Engineer (m/f/d) — Fintech, Berlin (hybrid)
+
+About us
+NovaLedger is a fast-growing fintech building real-time payment infrastructure for
+European marketplaces. Our platform processes millions of transactions per month.
+
+Your role
+- Design, build and operate high-throughput backend services in Python (FastAPI)
+- Own the reliability and performance of our payment processing APIs
+- Work with event streaming (Kafka) and PostgreSQL at scale
+- Improve observability, alerting and incident response
+- Mentor engineers and take part in hiring
+- Work closely with product and compliance teams
+
+What you bring
+- 5+ years of professional backend development, strong Python
+- Experience with distributed systems, message queues and relational databases
+- Experience with cloud infrastructure (AWS preferred) and containers (Docker, Kubernetes)
+- Understanding of security and compliance requirements in payments (PCI DSS is a plus)
+- Good communication skills in English; German is a plus
+
+Nice to have
+- Go experience
+- Infrastructure as code (Terraform)
+- Experience in a team lead or mentoring role
+
+We offer
+- Hybrid work in Berlin, 30 days vacation, learning budget
