@@ -322,6 +322,25 @@ def history_page():
         st.info("No runs yet. Tailor a resume to create a run.")
         return
 
+    # Cost summary across all runs
+    total_cost_all = 0.0
+    total_runs = 0
+    demo_runs = 0
+    for rd in runs:
+        cost_data = load_step(rd, "cost")
+        if cost_data:
+            total_cost_all += cost_data.get("total_cost", 0)
+            total_runs += 1
+        if is_demo_run(rd):
+            demo_runs += 1
+
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Total runs", total_runs)
+    col2.metric("Total cost", f"${total_cost_all:.4f}")
+    col3.metric("Demo runs", demo_runs)
+
+    st.markdown("---")
+
     for run_dir in runs:
         demo = is_demo_run(run_dir)
         label = run_dir.name
