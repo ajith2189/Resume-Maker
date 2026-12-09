@@ -185,17 +185,25 @@ Regenerate (regenerate = Step 3 for that one bullet + Step 4 checks). Re-render 
 change. Show `missing_requirements` and the coverage table on the side.
 
 ## 6. LLM wrapper (`llm.py`)
-- Uses the official `anthropic` SDK; reads `ANTHROPIC_API_KEY` from `.env`.
-- One function: `call(step_name, prompt_vars, output_model) -> output_model instance`.
-- Uses structured outputs (`client.messages.parse` with `output_format=`). Note from
-  the docs: constraints like `maxLength`/`minimum` are not sent to the model but the
-  SDK validates them — so also enforce limits in `checks.py`.
-- Enable extended/adaptive thinking for Steps 2–5 if the chosen model supports it
-  (check current docs for the exact parameter).
-- Retries with backoff on rate limit / overload errors (max 3).
-- Records input/output tokens per call and estimates cost using prices from
-  `config.yaml`; writes `cost.json` in the run folder.
-- Optional: prompt caching for the profile block (it repeats across steps).
+- Defines a `BaseLLMClient` interface (abstract base class) with one method:
+  `call(step_name, prompt_vars, output_model) -> output_model instance`.
+- **`ClaudeLLMClient`** — the real client. Uses the official `anthropic` SDK; reads
+  `ANTHROPIC_API_KEY` from `.env`. Uses structured outputs
+  (`client.messages.parse` with `output_format=`). Note from the docs: constraints
+  like `maxLength`/`minimum` are not sent to the model but the SDK validates them —
+  so also enforce limits in `checks.py`. Uses adaptive thinking
+  (`thinking: {type: "adaptive"}`) for Steps 2–5. Retries with backoff on rate
+  limit / overload errors (max 3). Records input/output tokens per call and
+  estimates cost using prices from `config.yaml`; writes `cost.json` in the run
+  folder.
+- **`DemoLLMClient`** — a fake client that returns pre-built sample outputs matching
+  each step's output model. Used for demo mode and all tests. Never calls any API.
+- The real and fake clients share the same `BaseLLMClient` interface so pipeline
+  code works identically with both.
+- **No-key mode:** if `ANTHROPIC_API_KEY` is not set, `get_llm_client()` returns
+  `None` for the real client. The pipeline checks this and refuses to run AI steps,
+  but all local features (profile validation, rendering, run history) still work.
+  The UI shows a clear message with a link to the Settings page.
 
 ## 7. UI (`app.py`, Streamlit, localhost only)
 Main page:
@@ -203,7 +211,9 @@ Main page:
 - Optional fields: company name, role (auto-filled from Step 1 if empty)
 - Dropdown: theme (list RenderCV's available themes)
 - Dropdown: paper size (A4 / US Letter)
-- Button: **Generate**
+- Button: **Generate** (AI mode, requires API key)
+- Button: **Demo (no API key)** — runs the whole pipeline with `DemoLLMClient`,
+  clearly labeled "DEMO — not real AI output" in the UI and in the run folder name
 - Progress display: Step 1 … Step 6
 - Result: PDF preview + Download button, coverage table, missing requirements,
   remaining issues, cost of this run
@@ -211,6 +221,19 @@ Main page:
 Sidebar:
 - History of past runs (open, re-render with another theme without new API calls)
 - Link to open `master_profile.yaml` path, and a "Validate profile" button
+
+**No-key mode:** if there is no API key, the AI features are disabled with a clear
+message and a link to the Settings page. Everything else works: profile validation,
+theme preview, rendering the full master profile to PDF, run history and re-rendering.
+The Demo button always works regardless of API key.
+
+Settings page (separate Streamlit page):
+- Masked input to paste the Anthropic API key, a Save button, a "Test key" button
+  (one tiny API call that shows OK or the error), and a "Remove key" button.
+- The key is saved only in the gitignored `.env` file. If `.env` already has a key,
+  show only the last 4 characters. Never show, print or log the full key anywhere,
+  including error messages and run folders.
+- Model selector, default theme, paper size, and limits (saved to `config.yaml`).
 
 ## 8. `config.yaml`
 ```yaml

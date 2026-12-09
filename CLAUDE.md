@@ -31,9 +31,15 @@ The build order is in `BUILD_GUIDE.md`. Build one phase at a time.
    fonts, spacing and page size are handled by RenderCV locally.
 4. **Structured outputs only.** Every API call uses a Pydantic model as the output
    schema (`client.messages.parse(..., output_format=Model)`). No free-text parsing.
-5. **Secrets.** The API key lives only in `.env` (gitignored). Never print it, log it
-   or write it to any other file.
+5. **Secrets.** The API key lives only in `.env` (gitignored). Never print, log or
+   write the full key to any other file, error message or run folder. The Settings
+   page shows only the last 4 characters.
 6. **Prompts live in `prompts/*.md`**, not inside Python code, so I can edit them.
+7. **No key required.** The app works without an API key. AI features are disabled
+   with a clear message and a link to the Settings page. Local features (profile
+   validation, rendering, run history, demo mode) always work.
+8. **Demo mode.** A `DemoLLMClient` returns prepared sample outputs so the whole UI
+   flow can be tested without an API key. Demo results are clearly labeled.
 
 ## Check docs, don't guess
 The Anthropic SDK and RenderCV change often. Before writing code that uses either,

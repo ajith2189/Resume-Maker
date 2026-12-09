@@ -1,0 +1,9 @@
+-e .
+anthropic
+pydantic>=2.0
+pyyaml
+python-dotenv
+rendercv[full]
+streamlit
+pypdf
+pytest

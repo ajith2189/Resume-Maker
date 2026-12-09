@@ -16,3 +16,4 @@ __pycache__/
 rendercv_output/
 *.pdf
 !docs/**/*.pdf
+src/resume_tailor.egg-info/
