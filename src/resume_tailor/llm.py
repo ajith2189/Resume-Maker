@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from resume_tailor.config import load_config, load_env, get_api_key, PROVIDERS
 from resume_tailor.models import (
+    ChatEditResult, CoverLetter, CoverLetterEditResult,
     Draft, DraftBullet, DraftExperience, DraftProject, DraftSummary,
     JobAnalysis, Requirement, ReviewChange, ReviewResult,
     Selection, ExperienceSelection, CoverageItem, SkillGroup,
@@ -211,6 +212,24 @@ class DemoLLMClient(BaseLLMClient):
         elif output_model is ReviewResult:
             draft_result = self._demo_output("write", Draft)
             return ReviewResult(draft=draft_result, changes=[])  # type: ignore[return-value]
+        elif output_model is CoverLetter:
+            return CoverLetter(
+                greeting="Dear Hiring Team,",
+                paragraphs=[
+                    "I am writing to express my strong interest in the Senior Python Backend Engineer position at NovaLedger. With 6 years of backend engineering experience specializing in payments infrastructure and distributed systems, I am excited about the opportunity to contribute to your fintech platform.",
+                    "In my current role at Acme Pay, I rewrote the payment retry service in Go, reducing failed charges by 18% and recovering approximately EUR 40k per month. I also reduced p95 API latency from 480 ms to 120 ms through Redis caching and query optimization. These experiences directly align with NovaLedger's focus on high-throughput, reliable payment processing.",
+                    "Beyond technical contributions, I led a team of 4 engineers for 18 months and prepared our payments service for PCI DSS audit with zero major findings. I am passionate about building reliable systems and mentoring fellow engineers.",
+                    "I would welcome the opportunity to discuss how my experience in payments infrastructure and backend engineering can contribute to NovaLedger's mission. Thank you for considering my application.",
+                ],
+                closing="Sincerely,",
+                source_ids=["acme-retry", "acme-latency", "acme-lead", "acme-pci", "sum-years", "sum-domain"],
+            )  # type: ignore[return-value]
+        elif output_model is ChatEditResult:
+            draft_result = self._demo_output("write", Draft)
+            return ChatEditResult(draft=draft_result, explanation="Applied the requested changes.", changes_made=["Updated as requested"])  # type: ignore[return-value]
+        elif output_model is CoverLetterEditResult:
+            cl_result = self._demo_output("cover_letter", CoverLetter)
+            return CoverLetterEditResult(cover_letter=cl_result, explanation="Applied the requested changes.", changes_made=["Updated as requested"])  # type: ignore[return-value]
         else:
             return output_model()  # type: ignore[return-value]
 

@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 from pypdf import PdfReader
 
-from resume_tailor.models import Draft, MasterProfile, SkillGroup
+from resume_tailor.models import CoverLetter, Draft, MasterProfile, SkillGroup
 
 AVAILABLE_THEMES = [
     "classic", "sb2nov", "moderncv", "engineeringresumes",
@@ -285,3 +285,119 @@ def get_page_count(pdf_path: Path) -> int:
 def extract_text(pdf_path: Path) -> str:
     reader = PdfReader(str(pdf_path))
     return "\n".join(page.extract_text() or "" for page in reader.pages)
+
+
+def render_cover_letter_pdf(
+    cover_letter: CoverLetter,
+    candidate_name: str,
+    output_dir: Path,
+    signature_path: Path | None = None,
+) -> Path:
+    """Render a cover letter to PDF using typst."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    sig_block = ""
+    if signature_path and signature_path.exists():
+        import shutil
+        sig_dest = output_dir / "signature.png"
+        shutil.copy2(signature_path, sig_dest)
+        sig_block = f'#image("signature.png", width: 4cm)'
+
+    body_paragraphs = "\n\n".join(cover_letter.paragraphs)
+
+    typst_content = f"""#set page(margin: (top: 2.5cm, bottom: 2.5cm, left: 2.5cm, right: 2.5cm))
+#set text(font: "New Computer Modern", size: 11pt)
+#set par(leading: 0.8em, justify: true)
+
+#v(1cm)
+
+{cover_letter.greeting}
+
+#v(0.5cm)
+
+{body_paragraphs}
+
+#v(0.5cm)
+
+{cover_letter.closing}
+
+{sig_block}
+
+{candidate_name}
+"""
+
+    typst_path = output_dir / "cover_letter.typ"
+    typst_path.write_text(typst_content)
+
+    pdf_out = output_dir / "cover_letter.pdf"
+    result = subprocess.run(
+        ["typst", "compile", str(typst_path), str(pdf_out)],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        # Fallback: simple text PDF via reportlab or just save as text
+        _fallback_cover_letter_text(cover_letter, candidate_name, output_dir, signature_path)
+        pdf_out = output_dir / "cover_letter.pdf"
+        if not pdf_out.exists():
+            text_path = output_dir / "cover_letter.txt"
+            text_path.write_text(
+                f"{cover_letter.greeting}\n\n"
+                + "\n\n".join(cover_letter.paragraphs)
+                + f"\n\n{cover_letter.closing}\n{candidate_name}\n"
+            )
+            return text_path
+
+    return pdf_out
+
+
+def _fallback_cover_letter_text(
+    cover_letter: CoverLetter,
+    candidate_name: str,
+    output_dir: Path,
+    signature_path: Path | None = None,
+) -> None:
+    """Create a simple HTML cover letter and convert via rendercv's typst."""
+    rendercv_data = {
+        "cv": {
+            "name": candidate_name,
+            "sections": {
+                "cover letter": [
+                    cover_letter.greeting + "\n\n"
+                    + "\n\n".join(cover_letter.paragraphs)
+                    + "\n\n" + cover_letter.closing
+                ],
+            },
+        },
+        "design": {
+            "theme": "classic",
+        },
+    }
+    yaml_path = output_dir / "cover_letter_rendercv.yaml"
+    with open(yaml_path, "w") as f:
+        yaml.dump(rendercv_data, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+    result = subprocess.run(
+        ["rendercv", "render", str(yaml_path), "-o", str(output_dir),
+         "--dont-generate-html", "--dont-generate-markdown", "--dont-generate-png"],
+        capture_output=True, text=True, cwd=str(output_dir),
+    )
+    if result.returncode == 0:
+        pdfs = list(output_dir.glob("**/cover_letter*.pdf"))
+        if pdfs:
+            import shutil
+            shutil.move(str(pdfs[0]), str(output_dir / "cover_letter.pdf"))
+
+
+def generate_theme_previews(profile: MasterProfile, paper_size: str = "a4") -> dict[str, Path]:
+    """Render the profile with each theme and return {theme: pdf_path}."""
+    import tempfile
+    previews: dict[str, Path] = {}
+    for theme in AVAILABLE_THEMES:
+        try:
+            out_dir = Path(tempfile.mkdtemp())
+            data = build_rendercv_yaml(profile, draft=None, theme=theme, paper_size=paper_size)
+            pdf_path = render_pdf(data, out_dir)
+            previews[theme] = pdf_path
+        except Exception:
+            pass
+    return previews

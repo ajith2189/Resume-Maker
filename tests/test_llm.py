@@ -1,5 +1,8 @@
 from resume_tailor.llm import DemoLLMClient, get_llm_client
-from resume_tailor.models import JobAnalysis, Selection, Draft, Verification, ReviewResult
+from resume_tailor.models import (
+    ChatEditResult, CoverLetter, CoverLetterEditResult,
+    JobAnalysis, Selection, Draft, Verification, ReviewResult,
+)
 
 
 def test_demo_client_returns_job_analysis():
@@ -43,6 +46,29 @@ def test_demo_client_returns_review():
 def test_get_llm_client_demo():
     client = get_llm_client(demo=True)
     assert isinstance(client, DemoLLMClient)
+
+
+def test_demo_client_returns_cover_letter():
+    client = DemoLLMClient()
+    result, cost = client.call("cover_letter", "dummy prompt", CoverLetter)
+    assert isinstance(result, CoverLetter)
+    assert len(result.paragraphs) > 0
+    assert result.greeting
+
+
+def test_demo_client_returns_chat_edit():
+    client = DemoLLMClient()
+    result, cost = client.call("chat_edit", "dummy prompt", ChatEditResult)
+    assert isinstance(result, ChatEditResult)
+    assert isinstance(result.draft, Draft)
+    assert result.explanation
+
+
+def test_demo_client_returns_cl_edit():
+    client = DemoLLMClient()
+    result, cost = client.call("chat_edit_cl", "dummy prompt", CoverLetterEditResult)
+    assert isinstance(result, CoverLetterEditResult)
+    assert isinstance(result.cover_letter, CoverLetter)
 
 
 def test_get_llm_client_no_key():

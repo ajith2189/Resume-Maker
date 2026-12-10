@@ -205,6 +205,29 @@ class ReviewResult(BaseModel):
     changes: list[ReviewChange] = []
 
 
+# ── Cover letter ──────────────────────────────────────────────────────
+
+class CoverLetter(BaseModel):
+    greeting: str = "Dear Hiring Manager,"
+    paragraphs: list[str] = []
+    closing: str = "Sincerely,"
+    source_ids: list[str] = []
+
+
+# ── Chat edit ─────────────────────────────────────────────────────────
+
+class ChatEditResult(BaseModel):
+    draft: Draft
+    explanation: str = ""
+    changes_made: list[str] = []
+
+
+class CoverLetterEditResult(BaseModel):
+    cover_letter: CoverLetter
+    explanation: str = ""
+    changes_made: list[str] = []
+
+
 # ── Cost tracking ───────────────────────────────────────────────────────
 
 class StepCost(BaseModel):

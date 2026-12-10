@@ -11,9 +11,17 @@ from resume_tailor.config import (
     load_config, save_config, AppConfig, Limits,
 )
 from resume_tailor.profile import load_profile, validate_unique_ids, EXAMPLE_PROFILE_PATH, PROFILE_PATH
-from resume_tailor.render import AVAILABLE_THEMES, build_rendercv_yaml, render_pdf, get_page_count
+from resume_tailor.render import (
+    AVAILABLE_THEMES, build_rendercv_yaml, render_pdf, get_page_count,
+    render_cover_letter_pdf,
+)
 from resume_tailor.storage import list_runs, load_step, is_demo_run
-from resume_tailor.pipeline import run_pipeline
+from resume_tailor.pipeline import (
+    run_pipeline, generate_cover_letter, chat_edit_draft, chat_edit_cover_letter,
+)
+from resume_tailor.config import PROJECT_ROOT
+
+SIGNATURE_DIR = PROJECT_ROOT / "data"
 
 st.set_page_config(page_title="Resume Tailor", page_icon=":material/description:", layout="wide")
 
@@ -63,10 +71,8 @@ def tailor_page():
     st.sidebar.markdown(f"**Profile:** {profile.contact.name}")
     st.sidebar.markdown(f"**Jobs:** {len(profile.experience)}")
     st.sidebar.markdown(f"**Skills:** {len(profile.skills)}")
-    if cfg.provider != "ollama":
-        st.sidebar.markdown(f"**Provider:** {PROVIDERS.get(cfg.provider, {}).get('label', cfg.provider)}")
-    else:
-        st.sidebar.markdown("**Provider:** Ollama (local)")
+    prov_label = PROVIDERS.get(cfg.provider, {}).get("label", cfg.provider)
+    st.sidebar.markdown(f"**Provider:** {prov_label}")
     st.sidebar.markdown(f"**Model:** {cfg.effective_model()}")
 
     with st.sidebar.expander("Render full profile"):
@@ -84,6 +90,29 @@ def tailor_page():
                         file_name=f"{profile.contact.name.replace(' ', '_')}_full.pdf",
                         mime="application/pdf",
                     )
+
+    # Template preview section
+    with st.expander("Preview themes", icon=":material/palette:"):
+        st.caption("Render your profile with each theme to see what it looks like before choosing.")
+        preview_cols = st.columns(3)
+        for i, theme_name in enumerate(AVAILABLE_THEMES):
+            with preview_cols[i % 3]:
+                st.markdown(f"**{theme_name}**")
+                if st.button(f"Preview", key=f"preview_{theme_name}", icon=":material/visibility:"):
+                    with st.spinner(f"Rendering {theme_name}..."):
+                        import tempfile
+                        data = build_rendercv_yaml(profile, draft=None, theme=theme_name, paper_size=cfg.paper_size)
+                        out_dir = Path(tempfile.mkdtemp())
+                        pdf_path = render_pdf(data, out_dir)
+                        with open(pdf_path, "rb") as f:
+                            pdf_bytes = f.read()
+                        st.download_button(
+                            f"Download {theme_name}",
+                            pdf_bytes,
+                            file_name=f"preview_{theme_name}.pdf",
+                            mime="application/pdf",
+                            key=f"dl_preview_{theme_name}",
+                        )
 
     jd_text = st.text_area(
         "Paste the job description",
@@ -124,7 +153,11 @@ def tailor_page():
             if demo_mode:
                 st.warning("DEMO - not real AI output. Results are sample data for testing the UI.")
 
-            _show_results(result, demo_mode)
+            st.session_state["pipeline_result"] = result
+            st.session_state["demo_mode"] = demo_mode
+            st.session_state["theme"] = theme
+            st.session_state["chat_history"] = []
+            st.session_state["cl_chat_history"] = []
 
         except Exception as e:
             st.error(f"Pipeline error: {e}")
@@ -136,6 +169,10 @@ def tailor_page():
                 st.session_state["jd_text"] = example_jd_path.read_text()
                 st.rerun()
 
+    # Show results if we have them
+    if "pipeline_result" in st.session_state:
+        _show_results(st.session_state["pipeline_result"], st.session_state.get("demo_mode", False))
+
 
 def _show_results(result: dict, demo: bool):
     draft = result["draft"]
@@ -143,6 +180,10 @@ def _show_results(result: dict, demo: bool):
     sel = result["selection"]
     cost = result["cost"]
     ats = result["ats"]
+    client = result.get("client")
+    profile = result.get("profile")
+
+    st.markdown("---")
 
     with open(result["pdf_path"], "rb") as f:
         label = "Download DEMO PDF" if demo else "Download PDF"
@@ -150,8 +191,8 @@ def _show_results(result: dict, demo: bool):
 
     st.markdown(f"**Pages:** {result['page_count']} | **Run:** `{result['run_dir'].name}`")
 
-    tab_draft, tab_analysis, tab_coverage, tab_ats, tab_cost = st.tabs(
-        ["Draft", "Job analysis", "Coverage", "ATS check", "Cost"]
+    tab_draft, tab_chat, tab_cover, tab_analysis, tab_coverage, tab_ats, tab_cost = st.tabs(
+        ["Draft", "Edit with AI", "Cover letter", "Job analysis", "Coverage", "ATS check", "Cost"]
     )
 
     with tab_draft:
@@ -170,6 +211,12 @@ def _show_results(result: dict, demo: bool):
         st.subheader("Skills")
         for sg in draft.skills:
             st.markdown(f"**{sg.group_name}:** {', '.join(sg.skill_ids)}")
+
+    with tab_chat:
+        _chat_edit_ui(result, demo)
+
+    with tab_cover:
+        _cover_letter_ui(result, demo)
 
     with tab_analysis:
         st.markdown(f"**Company:** {job.company}")
@@ -211,6 +258,213 @@ def _show_results(result: dict, demo: bool):
                     f"- **{sc.step}:** {sc.input_tokens:,} in / {sc.output_tokens:,} out "
                     f"= ${sc.total_cost:.4f}"
                 )
+
+
+# ── Chat edit UI ─────────────────────────────────────────────────────────
+
+def _chat_edit_ui(result: dict, demo: bool):
+    st.subheader("Edit your resume with AI")
+    st.caption(
+        "Tell the AI what to change — add/remove skills, reword bullets, "
+        "change emphasis, etc. Each edit builds on the previous version."
+    )
+
+    client = result.get("client")
+    profile = result.get("profile")
+    draft = result["draft"]
+
+    if not client:
+        st.warning("No AI client available. Add an API key in Settings or enable demo mode.")
+        return
+
+    # Show chat history
+    if "chat_history" not in st.session_state:
+        st.session_state["chat_history"] = []
+
+    for msg in st.session_state["chat_history"]:
+        if msg["role"] == "user":
+            st.chat_message("user").write(msg["content"])
+        else:
+            with st.chat_message("assistant"):
+                st.write(msg["content"])
+                if "changes" in msg:
+                    for ch in msg["changes"]:
+                        st.markdown(f"- {ch}")
+
+    instruction = st.chat_input("What would you like to change? (e.g., 'Make the first bullet focus more on Python')", key="chat_edit_input")
+
+    if instruction:
+        st.session_state["chat_history"].append({"role": "user", "content": instruction})
+        st.chat_message("user").write(instruction)
+
+        with st.chat_message("assistant"):
+            with st.spinner("Applying changes..."):
+                try:
+                    edit_result, cost = chat_edit_draft(client, draft, instruction, profile)
+                    result["draft"] = edit_result.draft
+                    st.session_state["pipeline_result"]["draft"] = edit_result.draft
+
+                    st.write(edit_result.explanation)
+                    if edit_result.changes_made:
+                        for ch in edit_result.changes_made:
+                            st.markdown(f"- {ch}")
+
+                    st.session_state["chat_history"].append({
+                        "role": "assistant",
+                        "content": edit_result.explanation,
+                        "changes": edit_result.changes_made,
+                    })
+
+                    # Re-render PDF
+                    cfg = load_config()
+                    theme = st.session_state.get("theme", cfg.default_theme)
+                    from resume_tailor.render import build_rendercv_yaml, render_pdf
+                    rendercv_data = build_rendercv_yaml(profile, edit_result.draft, theme=theme, paper_size=cfg.paper_size)
+                    pdf_path = render_pdf(rendercv_data, result["run_dir"])
+                    result["pdf_path"] = pdf_path
+                    st.session_state["pipeline_result"]["pdf_path"] = pdf_path
+
+                    with open(pdf_path, "rb") as f:
+                        st.download_button(
+                            "Download updated PDF",
+                            f.read(),
+                            file_name="updated_resume.pdf",
+                            mime="application/pdf",
+                            icon=":material/download:",
+                            key=f"chat_dl_{len(st.session_state['chat_history'])}",
+                        )
+                    st.success("Resume updated and re-rendered!")
+
+                except Exception as e:
+                    err_msg = f"Edit failed: {e}"
+                    st.error(err_msg)
+                    st.session_state["chat_history"].append({"role": "assistant", "content": err_msg})
+
+
+# ── Cover letter UI ──────────────────────────────────────────────────────
+
+def _cover_letter_ui(result: dict, demo: bool):
+    st.subheader("Cover letter")
+
+    client = result.get("client")
+    profile = result.get("profile")
+    draft = result["draft"]
+    job = result["job_analysis"]
+
+    if not client:
+        st.warning("No AI client available. Add an API key in Settings or enable demo mode.")
+        return
+
+    # Signature upload
+    st.markdown("**Signature (optional)**")
+    sig_file = st.file_uploader(
+        "Upload your signature image",
+        type=["png", "jpg", "jpeg"],
+        key="sig_upload",
+        help="Your signature will be added at the bottom of the cover letter.",
+    )
+
+    sig_path = None
+    if sig_file:
+        sig_path = SIGNATURE_DIR / "signature.png"
+        SIGNATURE_DIR.mkdir(parents=True, exist_ok=True)
+        sig_path.write_bytes(sig_file.read())
+        st.image(str(sig_path), width=200, caption="Your signature")
+
+    # Check for existing signature
+    existing_sig = SIGNATURE_DIR / "signature.png"
+    if existing_sig.exists() and not sig_file:
+        sig_path = existing_sig
+        st.image(str(sig_path), width=200, caption="Saved signature")
+
+    # Generate cover letter
+    if st.button("Generate cover letter", icon=":material/edit_document:", type="primary"):
+        with st.spinner("Writing cover letter..."):
+            try:
+                cover_letter, cost = generate_cover_letter(client, draft, job, profile)
+                st.session_state["cover_letter"] = cover_letter
+                st.session_state["cl_chat_history"] = []
+                st.success("Cover letter generated!")
+            except Exception as e:
+                st.error(f"Error: {e}")
+
+    # Display cover letter
+    if "cover_letter" in st.session_state:
+        cl = st.session_state["cover_letter"]
+
+        with st.container(border=True):
+            st.markdown(f"*{cl.greeting}*")
+            for para in cl.paragraphs:
+                st.write(para)
+            st.markdown(f"*{cl.closing}*")
+            if profile:
+                st.markdown(f"**{profile.contact.name}**")
+
+        # Render cover letter PDF
+        if st.button("Download cover letter PDF", icon=":material/download:"):
+            with st.spinner("Rendering PDF..."):
+                try:
+                    cl_pdf = render_cover_letter_pdf(
+                        cl,
+                        profile.contact.name if profile else "Candidate",
+                        result["run_dir"],
+                        signature_path=sig_path,
+                    )
+                    if cl_pdf.exists():
+                        with open(cl_pdf, "rb") as f:
+                            st.download_button(
+                                "Download",
+                                f.read(),
+                                file_name="cover_letter.pdf",
+                                mime="application/pdf",
+                                key="cl_pdf_dl",
+                            )
+                    else:
+                        st.warning("PDF rendering failed. Downloaded as text instead.")
+                except Exception as e:
+                    st.error(f"Render error: {e}")
+
+        # Chat edit for cover letter
+        st.markdown("---")
+        st.markdown("**Edit cover letter with AI**")
+
+        if "cl_chat_history" not in st.session_state:
+            st.session_state["cl_chat_history"] = []
+
+        for msg in st.session_state["cl_chat_history"]:
+            if msg["role"] == "user":
+                st.chat_message("user").write(msg["content"])
+            else:
+                with st.chat_message("assistant"):
+                    st.write(msg["content"])
+
+        cl_instruction = st.chat_input(
+            "What would you like to change in the cover letter?",
+            key="cl_chat_input",
+        )
+
+        if cl_instruction and "cover_letter" in st.session_state:
+            st.session_state["cl_chat_history"].append({"role": "user", "content": cl_instruction})
+            st.chat_message("user").write(cl_instruction)
+
+            with st.chat_message("assistant"):
+                with st.spinner("Editing cover letter..."):
+                    try:
+                        edit_result, cost = chat_edit_cover_letter(
+                            client, st.session_state["cover_letter"],
+                            cl_instruction, draft, job, profile,
+                        )
+                        st.session_state["cover_letter"] = edit_result.cover_letter
+                        st.write(edit_result.explanation)
+                        st.session_state["cl_chat_history"].append({
+                            "role": "assistant",
+                            "content": edit_result.explanation,
+                        })
+                        st.rerun()
+                    except Exception as e:
+                        err_msg = f"Edit failed: {e}"
+                        st.error(err_msg)
+                        st.session_state["cl_chat_history"].append({"role": "assistant", "content": err_msg})
 
 
 # ── Settings page ────────────────────────────────────────────────────────

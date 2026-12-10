@@ -9,6 +9,7 @@ from pathlib import Path
 from resume_tailor.config import load_config, PROJECT_ROOT
 from resume_tailor.llm import BaseLLMClient, get_llm_client
 from resume_tailor.models import (
+    ChatEditResult, CoverLetter, CoverLetterEditResult,
     Draft, JobAnalysis, MasterProfile, ReviewResult, RunCost, Selection,
     StepCost, Verification,
 )
@@ -277,6 +278,8 @@ def run_pipeline(
         "cost": total_cost,
         "ats": ats_result,
         "page_count": page_count,
+        "client": client,
+        "profile": profile,
     }
 
 
@@ -328,3 +331,60 @@ def _ats_check(pdf_text: str, job_analysis: JobAnalysis, draft: Draft) -> dict:
         "keywords_missing": missing,
         "coverage_percent": round(coverage, 1),
     }
+
+
+def generate_cover_letter(
+    client: BaseLLMClient,
+    draft: Draft,
+    job_analysis: JobAnalysis,
+    profile: MasterProfile,
+) -> tuple[CoverLetter, StepCost]:
+    ai_profile = sanitize(profile)
+    prompt = _load_prompt(
+        "cover_letter",
+        job_analysis=json.dumps(job_analysis.model_dump(), indent=2),
+        draft=json.dumps(draft.model_dump(), indent=2),
+        ai_profile=json.dumps(ai_profile, indent=2),
+        banned_phrases=", ".join(profile.style.banned_phrases),
+    )
+    return client.call("cover_letter", prompt, CoverLetter)
+
+
+def chat_edit_draft(
+    client: BaseLLMClient,
+    draft: Draft,
+    instruction: str,
+    profile: MasterProfile,
+) -> tuple[ChatEditResult, StepCost]:
+    cfg = load_config()
+    source_items = _get_source_items(profile, draft)
+    skill_ids = [s.id + " (" + s.name + ")" for s in profile.skills]
+    prompt = _load_prompt(
+        "chat_edit",
+        instruction=instruction,
+        draft=json.dumps(draft.model_dump(), indent=2),
+        source_items=json.dumps(source_items, indent=2),
+        skill_ids=", ".join(skill_ids),
+        banned_phrases=", ".join(profile.style.banned_phrases),
+        bullet_max_chars=str(cfg.limits.bullet_max_chars),
+    )
+    return client.call("chat_edit", prompt, ChatEditResult)
+
+
+def chat_edit_cover_letter(
+    client: BaseLLMClient,
+    cover_letter: CoverLetter,
+    instruction: str,
+    draft: Draft,
+    job_analysis: JobAnalysis,
+    profile: MasterProfile,
+) -> tuple[CoverLetterEditResult, StepCost]:
+    prompt = _load_prompt(
+        "chat_edit_cover_letter",
+        instruction=instruction,
+        cover_letter=json.dumps(cover_letter.model_dump(), indent=2),
+        draft=json.dumps(draft.model_dump(), indent=2),
+        job_analysis=json.dumps(job_analysis.model_dump(), indent=2),
+        banned_phrases=", ".join(profile.style.banned_phrases),
+    )
+    return client.call("chat_edit_cl", prompt, CoverLetterEditResult)
