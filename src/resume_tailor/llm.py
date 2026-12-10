@@ -1,16 +1,16 @@
-"""LLM client interface: real Claude client and demo client."""
+"""LLM client interface: universal LiteLLM client and demo client."""
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from abc import ABC, abstractmethod
-from pathlib import Path
 from typing import TypeVar
 
 from pydantic import BaseModel
 
-from resume_tailor.config import load_config, load_env
+from resume_tailor.config import load_config, load_env, get_api_key, PROVIDERS
 from resume_tailor.models import (
     Draft, DraftBullet, DraftExperience, DraftProject, DraftSummary,
     JobAnalysis, Requirement, ReviewChange, ReviewResult,
@@ -19,8 +19,6 @@ from resume_tailor.models import (
 )
 
 T = TypeVar("T", bound=BaseModel)
-
-THINKING_STEPS = {"select", "write", "verify", "review", "cover_letter"}
 
 
 class BaseLLMClient(ABC):
@@ -34,11 +32,11 @@ class BaseLLMClient(ABC):
         ...
 
 
-class ClaudeLLMClient(BaseLLMClient):
+class LiteLLMClient(BaseLLMClient):
+    """Universal LLM client using LiteLLM. Works with any supported provider."""
+
     def __init__(self) -> None:
         load_env()
-        import anthropic
-        self.client = anthropic.Anthropic()
         self.cfg = load_config()
 
     def call(
@@ -47,38 +45,60 @@ class ClaudeLLMClient(BaseLLMClient):
         prompt: str,
         output_model: type[T],
     ) -> tuple[T, StepCost]:
-        model = self.cfg.step_models.get(step_name, self.cfg.model)
+        import litellm
+
+        model = self.cfg.step_models.get(step_name, self.cfg.effective_model())
         prices = self.cfg.prices_per_million_tokens.get(model)
 
         kwargs: dict = {
             "model": model,
             "max_tokens": self.cfg.max_tokens,
             "messages": [{"role": "user", "content": prompt}],
-            "output_format": output_model,
+            "response_format": output_model,
         }
 
-        if self.cfg.thinking and step_name in THINKING_STEPS:
+        if self.cfg.provider == "custom" and self.cfg.custom_base_url:
+            kwargs["api_base"] = self.cfg.custom_base_url
+
+        api_key = get_api_key(self.cfg.provider)
+        if api_key and api_key != "not-needed":
+            kwargs["api_key"] = api_key
+
+        if self.cfg.thinking and self.cfg.provider == "anthropic":
             kwargs["thinking"] = {"type": "adaptive"}
 
         last_err = None
         for attempt in range(3):
             try:
-                response = self.client.messages.parse(**kwargs)
+                response = litellm.completion(**kwargs)
                 break
             except Exception as e:
                 last_err = e
-                err_str = str(type(e).__name__)
-                if "rate" in err_str.lower() or "overload" in err_str.lower() or "529" in str(e) or "429" in str(e):
+                err_str = str(e).lower()
+                if any(word in err_str for word in ("rate", "overload", "529", "429", "too many")):
                     time.sleep(2 ** attempt)
                     continue
                 raise
         else:
             raise last_err  # type: ignore[misc]
 
-        result = response.parsed_output
+        raw_content = response.choices[0].message.content
+        if isinstance(raw_content, str):
+            try:
+                parsed = json.loads(raw_content)
+            except json.JSONDecodeError:
+                import re
+                json_match = re.search(r"\{[\s\S]*\}", raw_content)
+                if json_match:
+                    parsed = json.loads(json_match.group())
+                else:
+                    raise ValueError(f"Model returned non-JSON: {raw_content[:200]}")
+            result = output_model.model_validate(parsed)
+        else:
+            result = output_model.model_validate(raw_content)
 
-        input_tokens = response.usage.input_tokens
-        output_tokens = response.usage.output_tokens
+        input_tokens = getattr(response.usage, "prompt_tokens", 0) or 0
+        output_tokens = getattr(response.usage, "completion_tokens", 0) or 0
         input_cost = input_tokens * prices.input / 1_000_000 if prices else 0
         output_cost = output_tokens * prices.output / 1_000_000 if prices else 0
 
@@ -198,7 +218,7 @@ class DemoLLMClient(BaseLLMClient):
 def get_llm_client(demo: bool = False) -> BaseLLMClient | None:
     if demo:
         return DemoLLMClient()
-    load_env()
-    if not os.environ.get("ANTHROPIC_API_KEY"):
+    from resume_tailor.config import has_api_key
+    if not has_api_key():
         return None
-    return ClaudeLLMClient()
+    return LiteLLMClient()

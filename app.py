@@ -4,9 +4,10 @@ import json
 from pathlib import Path
 
 import streamlit as st
+import yaml
 
 from resume_tailor.config import (
-    has_api_key, masked_api_key, save_api_key, remove_api_key,
+    PROVIDERS, has_api_key, masked_api_key, save_api_key, remove_api_key,
     load_config, save_config, AppConfig, Limits,
 )
 from resume_tailor.profile import load_profile, validate_unique_ids, EXAMPLE_PROFILE_PATH, PROFILE_PATH
@@ -14,16 +15,23 @@ from resume_tailor.render import AVAILABLE_THEMES, build_rendercv_yaml, render_p
 from resume_tailor.storage import list_runs, load_step, is_demo_run
 from resume_tailor.pipeline import run_pipeline
 
-st.set_page_config(page_title="Resume Tailor", page_icon="📄", layout="wide")
+st.set_page_config(page_title="Resume Tailor", page_icon=":material/description:", layout="wide")
 
-PAGES = {"Tailor": "tailor", "Settings": "settings", "History": "history"}
+PAGES = {"Tailor": "tailor", "Profile": "profile", "Settings": "settings", "History": "history"}
 
 
 def main():
-    page = st.sidebar.radio("Page", list(PAGES.keys()), index=0)
+    page = st.sidebar.radio(
+        "Navigation",
+        list(PAGES.keys()),
+        index=0,
+        label_visibility="collapsed",
+    )
 
     if page == "Tailor":
         tailor_page()
+    elif page == "Profile":
+        profile_page()
     elif page == "Settings":
         settings_page()
     elif page == "History":
@@ -34,15 +42,15 @@ def main():
 
 def tailor_page():
     st.title("Resume Tailor")
+    cfg = load_config()
 
     if not has_api_key():
         st.info(
             "No API key found. AI features are disabled. "
-            "Go to **Settings** (sidebar) to add your Anthropic API key, "
-            "or use **Demo mode** below to test the full workflow."
+            "Go to **Settings** (sidebar) to add your API key, "
+            "or use **Demo mode** below to test the full workflow.",
+            icon=":material/key_off:",
         )
-
-    cfg = load_config()
 
     profile_path = PROFILE_PATH if PROFILE_PATH.exists() else EXAMPLE_PROFILE_PATH
     profile = load_profile(profile_path)
@@ -55,11 +63,15 @@ def tailor_page():
     st.sidebar.markdown(f"**Profile:** {profile.contact.name}")
     st.sidebar.markdown(f"**Jobs:** {len(profile.experience)}")
     st.sidebar.markdown(f"**Skills:** {len(profile.skills)}")
+    if cfg.provider != "ollama":
+        st.sidebar.markdown(f"**Provider:** {PROVIDERS.get(cfg.provider, {}).get('label', cfg.provider)}")
+    else:
+        st.sidebar.markdown("**Provider:** Ollama (local)")
+    st.sidebar.markdown(f"**Model:** {cfg.effective_model()}")
 
-    # Render full profile
     with st.sidebar.expander("Render full profile"):
         theme_full = st.selectbox("Theme", AVAILABLE_THEMES, key="theme_full")
-        if st.button("Render full profile PDF"):
+        if st.button("Render full profile PDF", icon=":material/picture_as_pdf:"):
             with st.spinner("Rendering..."):
                 import tempfile
                 data = build_rendercv_yaml(profile, draft=None, theme=theme_full, paper_size=cfg.paper_size)
@@ -73,22 +85,17 @@ def tailor_page():
                         mime="application/pdf",
                     )
 
-    # JD input
     jd_text = st.text_area(
-        "Paste the Job Description",
+        "Paste the job description",
         height=250,
         placeholder="Paste the full job description here...",
     )
 
-    col1, col2, col3 = st.columns(3)
-    with col1:
+    with st.container(horizontal=True, vertical_alignment="bottom"):
         theme = st.selectbox("Theme", AVAILABLE_THEMES, index=AVAILABLE_THEMES.index(cfg.default_theme))
-    with col2:
         demo_mode = st.checkbox("Demo mode (no API key needed)", value=not has_api_key())
-    with col3:
-        st.write("")
 
-    if st.button("Tailor Resume", type="primary", disabled=not jd_text.strip()):
+    if st.button("Tailor resume", type="primary", disabled=not jd_text.strip(), icon=":material/auto_fix_high:"):
         if not demo_mode and not has_api_key():
             st.error("No API key. Use demo mode or add a key in Settings.")
             return
@@ -122,53 +129,44 @@ def tailor_page():
         except Exception as e:
             st.error(f"Pipeline error: {e}")
 
-    # Load example JD
     example_jd_path = Path(__file__).parent / "jobs" / "example_jd.txt"
     if example_jd_path.exists() and not jd_text.strip():
         with st.expander("Load example JD"):
-            if st.button("Use example JD"):
+            if st.button("Use example JD", icon=":material/upload_file:"):
                 st.session_state["jd_text"] = example_jd_path.read_text()
                 st.rerun()
 
 
 def _show_results(result: dict, demo: bool):
-    """Display pipeline results."""
     draft = result["draft"]
     job = result["job_analysis"]
     sel = result["selection"]
     cost = result["cost"]
     ats = result["ats"]
 
-    # PDF download
     with open(result["pdf_path"], "rb") as f:
-        label = "Download PDF"
-        if demo:
-            label = "Download DEMO PDF"
-        st.download_button(label, f.read(), file_name="tailored_resume.pdf", mime="application/pdf")
+        label = "Download DEMO PDF" if demo else "Download PDF"
+        st.download_button(label, f.read(), file_name="tailored_resume.pdf", mime="application/pdf", icon=":material/download:")
 
     st.markdown(f"**Pages:** {result['page_count']} | **Run:** `{result['run_dir'].name}`")
 
-    # Tabs for details
     tab_draft, tab_analysis, tab_coverage, tab_ats, tab_cost = st.tabs(
-        ["Draft", "Job Analysis", "Coverage", "ATS Check", "Cost"]
+        ["Draft", "Job analysis", "Coverage", "ATS check", "Cost"]
     )
 
     with tab_draft:
         st.subheader("Summary")
         st.write(draft.summary.text)
         st.caption(f"Sources: {', '.join(draft.summary.source_ids)}")
-
         for de in draft.experience:
             st.subheader(f"Experience: {de.job_id}")
             for db in de.bullets:
                 st.markdown(f"- {db.text}")
                 st.caption(f"  Sources: {', '.join(db.source_ids)}")
-
         for dp in draft.projects:
             st.subheader(f"Project: {dp.project_id}")
             for db in dp.bullets:
                 st.markdown(f"- {db.text}")
-
         st.subheader("Skills")
         for sg in draft.skills:
             st.markdown(f"**{sg.group_name}:** {', '.join(sg.skill_ids)}")
@@ -187,7 +185,7 @@ def _show_results(result: dict, demo: bool):
     with tab_coverage:
         if sel.coverage:
             for c in sel.coverage:
-                icon = {"strong": "✅", "partial": "⚠️", "missing": "❌"}.get(c.status, "❓")
+                icon = {"strong": ":material/check_circle:", "partial": ":material/warning:", "missing": ":material/cancel:"}.get(c.status, ":material/help:")
                 st.markdown(f"{icon} **{c.requirement}** — {c.status}")
                 if c.matched_ids:
                     st.caption(f"  Matched: {', '.join(c.matched_ids)}")
@@ -219,62 +217,78 @@ def _show_results(result: dict, demo: bool):
 
 def settings_page():
     st.title("Settings")
+    cfg = load_config()
 
-    # API Key section
-    st.header("API Key")
-    current_masked = masked_api_key()
-    if current_masked:
-        st.success(f"Key configured: {current_masked}")
+    # Provider & API key
+    st.header("LLM provider")
+    provider_ids = list(PROVIDERS.keys())
+    provider_labels = [PROVIDERS[p]["label"] for p in provider_ids]
+    current_idx = provider_ids.index(cfg.provider) if cfg.provider in provider_ids else 0
+    provider_label = st.selectbox("Provider", provider_labels, index=current_idx)
+    provider = provider_ids[provider_labels.index(provider_label)]
+
+    prov_info = PROVIDERS[provider]
+
+    if provider == "ollama":
+        st.info("Ollama runs locally — no API key needed. Make sure Ollama is running on your machine.", icon=":material/computer:")
+    elif provider == "custom":
+        st.info("Enter the base URL and model name for any OpenAI-compatible API.", icon=":material/settings:")
     else:
-        st.warning("No API key configured.")
+        current_masked = masked_api_key(provider)
+        if current_masked:
+            st.success(f"Key configured: {current_masked}", icon=":material/check:")
+        else:
+            st.warning(f"No {prov_info['label']} API key configured.", icon=":material/key_off:")
 
-    new_key = st.text_input("Anthropic API Key", type="password", placeholder="sk-ant-...")
+        new_key = st.text_input(
+            f"{prov_info['label']} API key",
+            type="password",
+            placeholder=prov_info["placeholder"],
+        )
 
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        if st.button("Save key"):
-            if new_key.strip():
-                save_api_key(new_key.strip())
-                st.success("Key saved!")
+        with st.container(horizontal=True):
+            if st.button("Save key", icon=":material/save:"):
+                if new_key.strip():
+                    save_api_key(new_key.strip(), provider)
+                    st.success("Key saved!")
+                    st.rerun()
+                else:
+                    st.error("Enter a key first.")
+            if st.button("Test key", icon=":material/science:"):
+                if has_api_key(provider):
+                    _test_key(provider)
+                else:
+                    st.error("No key to test. Save one first.")
+            if st.button("Remove key", icon=":material/delete:"):
+                remove_api_key(provider)
+                st.success("Key removed.")
                 st.rerun()
-            else:
-                st.error("Enter a key first.")
-    with col2:
-        if st.button("Test key"):
-            if has_api_key():
-                try:
-                    import anthropic
-                    from resume_tailor.config import get_api_key
-                    client = anthropic.Anthropic(api_key=get_api_key())
-                    resp = client.messages.create(
-                        model="claude-haiku-5-5",
-                        max_tokens=10,
-                        messages=[{"role": "user", "content": "Say OK"}],
-                    )
-                    st.success("Key works!")
-                except Exception as e:
-                    err_msg = str(e)
-                    if "sk-" in err_msg or "key" in err_msg.lower():
-                        err_msg = "Authentication failed. Check your key."
-                    st.error(f"Key test failed: {err_msg}")
-            else:
-                st.error("No key to test. Save one first.")
-    with col3:
-        if st.button("Remove key"):
-            remove_api_key()
-            st.success("Key removed.")
-            st.rerun()
 
     st.markdown("---")
 
-    # Model & rendering settings
-    st.header("Model & Rendering")
-    cfg = load_config()
+    # Model selection
+    st.header("Model")
 
-    model_options = ["claude-opus-5-5", "claude-sonnet-5-5"]
-    model_idx = model_options.index(cfg.model) if cfg.model in model_options else 0
-    model = st.selectbox("Default model", model_options, index=model_idx)
+    if provider == "custom":
+        custom_base = st.text_input("Base URL", value=cfg.custom_base_url, placeholder="https://api.example.com/v1")
+        custom_model = st.text_input("Model name", value=cfg.custom_model, placeholder="my-model-name")
+    else:
+        preset_models = prov_info.get("models", [])
+        model_options = preset_models if preset_models else ["(enter model name below)"]
+        current_model_idx = 0
+        if cfg.model in model_options:
+            current_model_idx = model_options.index(cfg.model)
+        model = st.selectbox("Model", model_options, index=current_model_idx)
+        custom_model_input = st.text_input(
+            "Or type a model name",
+            placeholder=f"e.g. {preset_models[0] if preset_models else 'model-name'}",
+            help="Type a model name to use a model not in the dropdown. Leave empty to use the selection above.",
+        )
 
+    st.markdown("---")
+
+    # Rendering
+    st.header("Rendering")
     theme_idx = AVAILABLE_THEMES.index(cfg.default_theme) if cfg.default_theme in AVAILABLE_THEMES else 0
     default_theme = st.selectbox("Default theme", AVAILABLE_THEMES, index=theme_idx)
 
@@ -296,8 +310,14 @@ def settings_page():
         max_proj = st.number_input("Max projects", value=cfg.limits.max_projects, min_value=0, max_value=10)
         max_skills = st.number_input("Max skills", value=cfg.limits.max_skills, min_value=1, max_value=50)
 
-    if st.button("Save settings", type="primary"):
-        cfg.model = model
+    if st.button("Save settings", type="primary", icon=":material/save:"):
+        cfg.provider = provider
+        if provider == "custom":
+            cfg.custom_base_url = custom_base
+            cfg.custom_model = custom_model
+        else:
+            final_model = custom_model_input.strip() if custom_model_input.strip() else model
+            cfg.model = final_model
         cfg.default_theme = default_theme
         cfg.paper_size = paper_size
         cfg.limits = Limits(
@@ -312,17 +332,373 @@ def settings_page():
         st.success("Settings saved!")
 
 
+def _test_key(provider: str):
+    try:
+        import litellm
+        from resume_tailor.config import get_api_key
+        prov_info = PROVIDERS[provider]
+        test_model = prov_info.get("test_model", "")
+        if not test_model:
+            st.warning("No test model configured for this provider.")
+            return
+        resp = litellm.completion(
+            model=test_model,
+            max_tokens=10,
+            messages=[{"role": "user", "content": "Say OK"}],
+            api_key=get_api_key(provider),
+        )
+        st.success("Key works! :material/check_circle:")
+    except Exception as e:
+        err_msg = str(e)
+        if any(secret_hint in err_msg for secret_hint in ("sk-", "key", "hf_", "gsk_")):
+            err_msg = "Authentication failed. Check your key."
+        st.error(f"Key test failed: {err_msg}")
+
+
+# ── Profile editor page ─────────────────────────────────────────────────
+
+def profile_page():
+    st.title("Profile editor")
+
+    profile_path = PROFILE_PATH if PROFILE_PATH.exists() else EXAMPLE_PROFILE_PATH
+    using_example = not PROFILE_PATH.exists()
+    profile = load_profile(profile_path)
+
+    if using_example:
+        st.info(
+            "You are editing the **example profile**. Changes will be saved to "
+            f"`{PROFILE_PATH.relative_to(PROFILE_PATH.parent.parent)}` as your personal profile.",
+            icon=":material/info:",
+        )
+
+    errors = validate_unique_ids(profile)
+    if errors:
+        st.warning("Profile has validation issues:\n" + "\n".join(errors), icon=":material/warning:")
+
+    tab_contact, tab_experience, tab_projects, tab_education, tab_skills, tab_extra, tab_style = st.tabs(
+        ["Contact", "Experience", "Projects", "Education", "Skills", "Certifications & Languages", "Style"]
+    )
+
+    with tab_contact:
+        _edit_contact(profile)
+
+    with tab_experience:
+        _edit_experience(profile)
+
+    with tab_projects:
+        _edit_projects(profile)
+
+    with tab_education:
+        _edit_education(profile)
+
+    with tab_skills:
+        _edit_skills(profile)
+
+    with tab_extra:
+        _edit_extras(profile)
+
+    with tab_style:
+        _edit_style(profile)
+
+    st.markdown("---")
+
+    with st.container(horizontal=True):
+        if st.button("Save profile", type="primary", icon=":material/save:"):
+            _save_profile(profile)
+            st.success(f"Profile saved to `{PROFILE_PATH.name}`!")
+            st.rerun()
+
+        if st.button("Validate profile", icon=":material/fact_check:"):
+            errors = validate_unique_ids(profile)
+            if errors:
+                for e in errors:
+                    st.error(e)
+            else:
+                st.success("Profile is valid — no duplicate IDs found.")
+
+    # Raw YAML view
+    with st.expander("View raw YAML"):
+        raw = yaml.dump(
+            profile.model_dump(exclude_none=True),
+            default_flow_style=False,
+            sort_keys=False,
+            allow_unicode=True,
+        )
+        st.code(raw, language="yaml")
+
+
+def _edit_contact(profile):
+    st.subheader("Contact information")
+    st.caption("Contact details are never sent to the AI — they only appear in the final PDF.")
+    profile.contact.name = st.text_input("Full name", value=profile.contact.name, key="c_name")
+    col1, col2 = st.columns(2)
+    with col1:
+        profile.contact.email = st.text_input("Email", value=profile.contact.email or "", key="c_email") or None
+        profile.contact.phone = st.text_input("Phone", value=profile.contact.phone or "", key="c_phone") or None
+        profile.contact.location = st.text_input("Location", value=profile.contact.location or "", key="c_location") or None
+    with col2:
+        profile.contact.website = st.text_input("Website", value=profile.contact.website or "", key="c_website") or None
+        profile.contact.linkedin = st.text_input("LinkedIn username", value=profile.contact.linkedin or "", key="c_linkedin") or None
+        profile.contact.github = st.text_input("GitHub username", value=profile.contact.github or "", key="c_github") or None
+
+    # Summary facts
+    st.subheader("Summary facts")
+    st.caption("Short facts about you used to generate the resume summary.")
+    for i, sf in enumerate(profile.summary_facts):
+        with st.container(border=True):
+            col_id, col_text, col_del = st.columns([1, 4, 0.5])
+            with col_id:
+                profile.summary_facts[i].id = st.text_input("ID", value=sf.id, key=f"sf_id_{i}")
+            with col_text:
+                profile.summary_facts[i].text = st.text_input("Text", value=sf.text, key=f"sf_text_{i}")
+            with col_del:
+                if st.button("", icon=":material/delete:", key=f"sf_del_{i}"):
+                    profile.summary_facts.pop(i)
+                    st.rerun()
+
+    if st.button("Add summary fact", icon=":material/add:"):
+        from resume_tailor.models import SummaryFact
+        profile.summary_facts.append(SummaryFact(id=f"sum-{len(profile.summary_facts)+1}", text=""))
+        st.rerun()
+
+
+def _edit_experience(profile):
+    st.subheader("Work experience")
+    for i, exp in enumerate(profile.experience):
+        with st.expander(f":material/work: {exp.company} — {exp.position} ({exp.start_date} to {exp.end_date})", expanded=False):
+            col1, col2 = st.columns(2)
+            with col1:
+                profile.experience[i].id = st.text_input("ID", value=exp.id, key=f"exp_id_{i}")
+                profile.experience[i].company = st.text_input("Company", value=exp.company, key=f"exp_company_{i}")
+                profile.experience[i].position = st.text_input("Position", value=exp.position, key=f"exp_position_{i}")
+            with col2:
+                profile.experience[i].location = st.text_input("Location", value=exp.location, key=f"exp_location_{i}")
+                profile.experience[i].start_date = st.text_input("Start date", value=exp.start_date, key=f"exp_start_{i}")
+                profile.experience[i].end_date = st.text_input("End date", value=exp.end_date, key=f"exp_end_{i}")
+            profile.experience[i].context = st.text_input("Context", value=exp.context, key=f"exp_context_{i}")
+
+            st.markdown("**Bullets**")
+            for j, bullet in enumerate(exp.bullets):
+                with st.container(border=True):
+                    bcol1, bcol2 = st.columns([1, 4])
+                    with bcol1:
+                        profile.experience[i].bullets[j].id = st.text_input("Bullet ID", value=bullet.id, key=f"exp_{i}_b_id_{j}")
+                        profile.experience[i].bullets[j].priority = st.number_input("Priority", value=bullet.priority, min_value=1, max_value=5, key=f"exp_{i}_b_prio_{j}")
+                    with bcol2:
+                        profile.experience[i].bullets[j].text = st.text_area("Text", value=bullet.text, height=68, key=f"exp_{i}_b_text_{j}")
+                        profile.experience[i].bullets[j].facts = _edit_list(bullet.facts, f"exp_{i}_b_facts_{j}", "Facts")
+                        profile.experience[i].bullets[j].tags = _edit_list(bullet.tags, f"exp_{i}_b_tags_{j}", "Tags")
+                    if st.button("Remove bullet", icon=":material/delete:", key=f"exp_{i}_b_del_{j}"):
+                        profile.experience[i].bullets.pop(j)
+                        st.rerun()
+
+            if st.button("Add bullet", icon=":material/add:", key=f"exp_{i}_add_bullet"):
+                from resume_tailor.models import Bullet
+                profile.experience[i].bullets.append(Bullet(id=f"{exp.id}-new-{len(exp.bullets)+1}", text=""))
+                st.rerun()
+
+            if st.button("Remove this job", icon=":material/delete:", key=f"exp_del_{i}"):
+                profile.experience.pop(i)
+                st.rerun()
+
+    if st.button("Add job", icon=":material/add:", key="exp_add"):
+        from resume_tailor.models import Experience
+        profile.experience.append(Experience(id=f"job-{len(profile.experience)+1}", company="", position=""))
+        st.rerun()
+
+
+def _edit_projects(profile):
+    st.subheader("Projects")
+    for i, proj in enumerate(profile.projects):
+        with st.expander(f":material/code: {proj.name} ({proj.id})", expanded=False):
+            col1, col2 = st.columns(2)
+            with col1:
+                profile.projects[i].id = st.text_input("ID", value=proj.id, key=f"proj_id_{i}")
+                profile.projects[i].name = st.text_input("Name", value=proj.name, key=f"proj_name_{i}")
+            with col2:
+                profile.projects[i].start_date = st.text_input("Start date", value=proj.start_date, key=f"proj_start_{i}")
+                profile.projects[i].end_date = st.text_input("End date", value=proj.end_date, key=f"proj_end_{i}")
+            profile.projects[i].context = st.text_input("Context", value=proj.context, key=f"proj_context_{i}")
+
+            st.markdown("**Bullets**")
+            for j, bullet in enumerate(proj.bullets):
+                with st.container(border=True):
+                    bcol1, bcol2 = st.columns([1, 4])
+                    with bcol1:
+                        profile.projects[i].bullets[j].id = st.text_input("Bullet ID", value=bullet.id, key=f"proj_{i}_b_id_{j}")
+                        profile.projects[i].bullets[j].priority = st.number_input("Priority", value=bullet.priority, min_value=1, max_value=5, key=f"proj_{i}_b_prio_{j}")
+                    with bcol2:
+                        profile.projects[i].bullets[j].text = st.text_area("Text", value=bullet.text, height=68, key=f"proj_{i}_b_text_{j}")
+                        profile.projects[i].bullets[j].facts = _edit_list(bullet.facts, f"proj_{i}_b_facts_{j}", "Facts")
+                        profile.projects[i].bullets[j].tags = _edit_list(bullet.tags, f"proj_{i}_b_tags_{j}", "Tags")
+                    if st.button("Remove bullet", icon=":material/delete:", key=f"proj_{i}_b_del_{j}"):
+                        profile.projects[i].bullets.pop(j)
+                        st.rerun()
+
+            if st.button("Add bullet", icon=":material/add:", key=f"proj_{i}_add_bullet"):
+                from resume_tailor.models import Bullet
+                profile.projects[i].bullets.append(Bullet(id=f"{proj.id}-new-{len(proj.bullets)+1}", text=""))
+                st.rerun()
+
+            if st.button("Remove project", icon=":material/delete:", key=f"proj_del_{i}"):
+                profile.projects.pop(i)
+                st.rerun()
+
+    if st.button("Add project", icon=":material/add:", key="proj_add"):
+        from resume_tailor.models import Project
+        profile.projects.append(Project(id=f"proj-{len(profile.projects)+1}", name=""))
+        st.rerun()
+
+
+def _edit_education(profile):
+    st.subheader("Education")
+    for i, edu in enumerate(profile.education):
+        with st.expander(f":material/school: {edu.institution} — {edu.degree} {edu.area}", expanded=False):
+            col1, col2 = st.columns(2)
+            with col1:
+                profile.education[i].id = st.text_input("ID", value=edu.id, key=f"edu_id_{i}")
+                profile.education[i].institution = st.text_input("Institution", value=edu.institution, key=f"edu_inst_{i}")
+                profile.education[i].degree = st.text_input("Degree", value=edu.degree, key=f"edu_degree_{i}")
+            with col2:
+                profile.education[i].area = st.text_input("Area/Major", value=edu.area, key=f"edu_area_{i}")
+                profile.education[i].start_date = st.text_input("Start date", value=edu.start_date, key=f"edu_start_{i}")
+                profile.education[i].end_date = st.text_input("End date", value=edu.end_date, key=f"edu_end_{i}")
+            profile.education[i].location = st.text_input("Location", value=edu.location, key=f"edu_loc_{i}")
+
+            highlights_str = st.text_area(
+                "Highlights (one per line)",
+                value="\n".join(edu.highlights),
+                height=100,
+                key=f"edu_highlights_{i}",
+            )
+            profile.education[i].highlights = [h.strip() for h in highlights_str.splitlines() if h.strip()]
+
+            if st.button("Remove education", icon=":material/delete:", key=f"edu_del_{i}"):
+                profile.education.pop(i)
+                st.rerun()
+
+    if st.button("Add education", icon=":material/add:", key="edu_add"):
+        from resume_tailor.models import Education
+        profile.education.append(Education(id=f"edu-{len(profile.education)+1}", institution=""))
+        st.rerun()
+
+
+def _edit_skills(profile):
+    st.subheader("Skills")
+    st.caption("Each skill needs a unique ID. The AI uses IDs to reference skills in the resume.")
+    for i, sk in enumerate(profile.skills):
+        with st.container(border=True):
+            col1, col2, col3, col4, col5 = st.columns([1, 2, 1.5, 1, 0.5])
+            with col1:
+                profile.skills[i].id = st.text_input("ID", value=sk.id, key=f"sk_id_{i}")
+            with col2:
+                profile.skills[i].name = st.text_input("Name", value=sk.name, key=f"sk_name_{i}")
+            with col3:
+                profile.skills[i].category = st.text_input("Category", value=sk.category, key=f"sk_cat_{i}")
+            with col4:
+                profile.skills[i].level = st.selectbox("Level", ["beginner", "intermediate", "advanced", "expert"],
+                    index=["beginner", "intermediate", "advanced", "expert"].index(sk.level) if sk.level in ["beginner", "intermediate", "advanced", "expert"] else 1,
+                    key=f"sk_level_{i}")
+            with col5:
+                if st.button("", icon=":material/delete:", key=f"sk_del_{i}"):
+                    profile.skills.pop(i)
+                    st.rerun()
+
+    if st.button("Add skill", icon=":material/add:", key="sk_add"):
+        from resume_tailor.models import Skill
+        profile.skills.append(Skill(id=f"sk-new-{len(profile.skills)+1}", name="", category=""))
+        st.rerun()
+
+
+def _edit_extras(profile):
+    st.subheader("Certifications")
+    for i, cert in enumerate(profile.certifications):
+        with st.container(border=True):
+            col1, col2, col3, col4 = st.columns([1, 3, 1, 0.5])
+            with col1:
+                profile.certifications[i].id = st.text_input("ID", value=cert.id, key=f"cert_id_{i}")
+            with col2:
+                profile.certifications[i].name = st.text_input("Name", value=cert.name, key=f"cert_name_{i}")
+            with col3:
+                profile.certifications[i].date = st.text_input("Date", value=cert.date, key=f"cert_date_{i}")
+            with col4:
+                if st.button("", icon=":material/delete:", key=f"cert_del_{i}"):
+                    profile.certifications.pop(i)
+                    st.rerun()
+
+    if st.button("Add certification", icon=":material/add:", key="cert_add"):
+        from resume_tailor.models import Certification
+        profile.certifications.append(Certification(id=f"cert-{len(profile.certifications)+1}", name=""))
+        st.rerun()
+
+    st.subheader("Languages")
+    for i, lang in enumerate(profile.languages):
+        with st.container(border=True):
+            col1, col2, col3, col4 = st.columns([1, 2, 2, 0.5])
+            with col1:
+                profile.languages[i].id = st.text_input("ID", value=lang.id, key=f"lang_id_{i}")
+            with col2:
+                profile.languages[i].name = st.text_input("Name", value=lang.name, key=f"lang_name_{i}")
+            with col3:
+                profile.languages[i].level = st.text_input("Level", value=lang.level, key=f"lang_level_{i}")
+            with col4:
+                if st.button("", icon=":material/delete:", key=f"lang_del_{i}"):
+                    profile.languages.pop(i)
+                    st.rerun()
+
+    if st.button("Add language", icon=":material/add:", key="lang_add"):
+        from resume_tailor.models import Language
+        profile.languages.append(Language(id=f"lang-{len(profile.languages)+1}", name=""))
+        st.rerun()
+
+
+def _edit_style(profile):
+    st.subheader("Writing style")
+    profile.style.spelling = st.selectbox("Spelling", ["en-US", "en-GB", "en-AU", "de-DE"],
+        index=["en-US", "en-GB", "en-AU", "de-DE"].index(profile.style.spelling) if profile.style.spelling in ["en-US", "en-GB", "en-AU", "de-DE"] else 0,
+        key="style_spelling")
+
+    st.markdown("**Voice samples** — your best bullets; the AI copies this tone")
+    voice_str = st.text_area(
+        "Voice samples (one per line)",
+        value="\n".join(profile.style.voice_samples),
+        height=120,
+        key="style_voice",
+    )
+    profile.style.voice_samples = [v.strip() for v in voice_str.splitlines() if v.strip()]
+
+    st.markdown("**Banned phrases** — the AI will never use these")
+    banned_str = st.text_area(
+        "Banned phrases (one per line)",
+        value="\n".join(profile.style.banned_phrases),
+        height=120,
+        key="style_banned",
+    )
+    profile.style.banned_phrases = [b.strip() for b in banned_str.splitlines() if b.strip()]
+
+
+def _edit_list(items: list[str], key: str, label: str) -> list[str]:
+    text = st.text_input(label, value=", ".join(items), key=key, help="Comma-separated values")
+    return [v.strip() for v in text.split(",") if v.strip()]
+
+
+def _save_profile(profile):
+    data = profile.model_dump(exclude_none=True)
+    PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(PROFILE_PATH, "w") as f:
+        yaml.dump(data, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+
+
 # ── History page ─────────────────────────────────────────────────────────
 
 def history_page():
-    st.title("Run History")
+    st.title("Run history")
     runs = list_runs()
 
     if not runs:
-        st.info("No runs yet. Tailor a resume to create a run.")
+        st.info("No runs yet. Tailor a resume to create a run.", icon=":material/history:")
         return
 
-    # Cost summary across all runs
     total_cost_all = 0.0
     total_runs = 0
     demo_runs = 0
@@ -345,45 +721,33 @@ def history_page():
         demo = is_demo_run(run_dir)
         label = run_dir.name
         if demo:
-            label = f"🧪 {label}"
+            label = f":material/science: {label}"
 
         with st.expander(label):
-            # Show JD
             jd_data = load_step(run_dir, "jd")
             if jd_data:
-                st.text_area("Job Description", jd_data.get("text", ""), height=100, disabled=True, key=f"jd_{run_dir.name}")
+                st.text_area("Job description", jd_data.get("text", ""), height=100, disabled=True, key=f"jd_{run_dir.name}")
 
-            # Show analysis
             analysis = load_step(run_dir, "step1_job_analysis")
             if analysis:
                 st.markdown(f"**{analysis.get('company', '?')}** — {analysis.get('role_title', '?')}")
 
-            # Show cost
             cost_data = load_step(run_dir, "cost")
             if cost_data:
                 st.markdown(f"Cost: **${cost_data.get('total_cost', 0):.4f}**")
 
-            # ATS
             ats = load_step(run_dir, "ats_check")
             if ats:
                 st.markdown(f"ATS coverage: **{ats.get('coverage_percent', 0)}%**")
 
-            # PDF download
             pdfs = list(run_dir.glob("*.pdf"))
             if pdfs:
                 with open(pdfs[0], "rb") as f:
-                    st.download_button(
-                        "Download PDF",
-                        f.read(),
-                        file_name=pdfs[0].name,
-                        mime="application/pdf",
-                        key=f"dl_{run_dir.name}",
-                    )
+                    st.download_button("Download PDF", f.read(), file_name=pdfs[0].name, mime="application/pdf", key=f"dl_{run_dir.name}", icon=":material/download:")
 
-            # Re-render
             cfg = load_config()
             theme = st.selectbox("Theme", AVAILABLE_THEMES, key=f"theme_{run_dir.name}")
-            if st.button("Re-render", key=f"rerender_{run_dir.name}"):
+            if st.button("Re-render", key=f"rerender_{run_dir.name}", icon=":material/refresh:"):
                 draft_data = load_step(run_dir, "final_draft")
                 if draft_data:
                     from resume_tailor.models import Draft
@@ -393,13 +757,7 @@ def history_page():
                     data = build_rendercv_yaml(profile, draft, theme=theme, paper_size=cfg.paper_size)
                     pdf_path = render_pdf(data, run_dir)
                     with open(pdf_path, "rb") as f:
-                        st.download_button(
-                            "Download re-rendered PDF",
-                            f.read(),
-                            file_name="re-rendered.pdf",
-                            mime="application/pdf",
-                            key=f"redl_{run_dir.name}",
-                        )
+                        st.download_button("Download re-rendered PDF", f.read(), file_name="re-rendered.pdf", mime="application/pdf", key=f"redl_{run_dir.name}", icon=":material/download:")
                 else:
                     st.error("No final draft found in this run.")
 

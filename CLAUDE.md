@@ -4,8 +4,8 @@
 A personal app that runs on my own computer. I paste a job description (JD), pick a
 template, and it builds a tailored one-page resume PDF from my master profile.
 
-- **Only the AI model is in the cloud** (Claude API, top model). Everything else —
-  UI, storage, rendering, checks — runs locally and costs nothing.
+- **Only the AI model is in the cloud** (any LLM provider via LiteLLM). Everything
+  else — UI, storage, rendering, checks — runs locally and costs nothing.
 - Quality of the resume is the #1 goal. Token cost is not a concern.
 - Honesty is non-negotiable: the resume may only contain facts from my master profile.
 
@@ -14,7 +14,8 @@ The build order is in `BUILD_GUIDE.md`. Build one phase at a time.
 
 ## Tech stack
 - Python 3.12+ (required by RenderCV), virtual env in `.venv`, deps in `requirements.txt`
-- `anthropic` (official SDK), `pydantic` v2, `pyyaml`, `python-dotenv`
+- `litellm` (universal LLM gateway: Anthropic, OpenAI, Mistral, Groq, Ollama, HuggingFace, OpenRouter, custom)
+- `anthropic` (kept for Anthropic-specific features), `pydantic` v2, `pyyaml`, `python-dotenv`
 - `rendercv[full]` for YAML -> Typst -> PDF rendering
 - `streamlit` for the local UI (runs on localhost only)
 - `pypdf` for page count and text extraction checks
@@ -30,7 +31,7 @@ The build order is in `BUILD_GUIDE.md`. Build one phase at a time.
 3. **AI never touches layout.** The model returns JSON content only. Templates,
    fonts, spacing and page size are handled by RenderCV locally.
 4. **Structured outputs only.** Every API call uses a Pydantic model as the output
-   schema (`client.messages.parse(..., output_format=Model)`). No free-text parsing.
+   schema via LiteLLM's `response_format` parameter. No free-text parsing.
 5. **Secrets.** The API key lives only in `.env` (gitignored). Never print, log or
    write the full key to any other file, error message or run folder. The Settings
    page shows only the last 4 characters.
@@ -42,10 +43,10 @@ The build order is in `BUILD_GUIDE.md`. Build one phase at a time.
    flow can be tested without an API key. Demo results are clearly labeled.
 
 ## Check docs, don't guess
-The Anthropic SDK and RenderCV change often. Before writing code that uses either,
+LiteLLM and RenderCV change often. Before writing code that uses either,
 check the current docs:
-- Claude API: https://platform.claude.com/docs (structured outputs, models, pricing,
-  extended/adaptive thinking parameters)
+- LiteLLM: https://docs.litellm.ai/docs/ (providers, models, structured output)
+- Claude API: https://platform.claude.com/docs (Anthropic-specific features)
 - RenderCV: https://docs.rendercv.com (YAML schema, themes, CLI / Python API)
 If a doc and your memory disagree, follow the doc.
 
@@ -61,7 +62,7 @@ If a doc and your memory disagree, follow the doc.
 - Source code in `src/resume_tailor/`, tests in `tests/`.
 - Small modules with clear names (see folder layout in `docs/SPEC.md`).
 - Type hints everywhere; Pydantic models for all data passed between steps.
-- Tests never call the real API: mock the Anthropic client. One optional live test
+- Tests never call any real API: use the DemoLLMClient. One optional live test
   may exist, skipped unless `RUN_LIVE_TESTS=1`.
 - Save every run to `runs/<YYYY-MM-DD>-<company>-<role>/` (gitignored) so results can
   be inspected and re-rendered without new API calls.
