@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "rendercv": {
+      "commit": "fc14e727b2d4a36c612ef0989726bd18411218d7",
+      "computedHash": "cd3a84c191bc45de1684166afbca87c2027163cc3549a765d97bb2bcc8acc132",
+      "skillPath": "skills/rendercv/SKILL.md",
+      "source": "rendercv/rendercv-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
